@@ -1,33 +1,8 @@
-function isTermux(): boolean {
-  const ua = navigator.userAgent
-  return /Android|Termux/.test(ua)
-}
-
-function isMac(): boolean {
-  const ua = navigator.userAgent
-  return /Mac|iPhone|iPad|iPod/.test(ua)
-}
-
-function isWindows(): boolean {
-  const ua = navigator.userAgent
-  return /Windows/.test(ua)
-}
-
-/** Expand leading ~ to the actual home directory for the current platform. */
-function expandTilde(path: string): string {
-  if (!path.startsWith('~')) return path
-  if (isTermux()) return '/data/data/com.termux/files/home' + path.slice(1)
-  if (isMac()) return '/Users/user' + path.slice(1)
-  if (isWindows()) return 'C:/Users/user' + path.slice(1)
-  // Linux and other Unix-like: use /home/user as fallback
-  return '/home/user' + path.slice(1)
-}
-
 function defaultRootPath(): string {
-  // On Termux/Android, root "/" is not accessible. Use the known home directory.
-  // On all other platforms, use the expanded home directory instead of "~"
-  // because the server's file operations API doesn't expand "~".
-  return expandTilde('~')
+  // Use "~" which the server expands to the actual home directory.
+  // This works across all platforms (Termux, Linux, macOS, Windows) because
+  // the server expands "~" via Path.expanduser().
+  return '~'
 }
 
 import { useEffect, useMemo, useState } from 'react'
@@ -97,7 +72,7 @@ export function RemoteFolderPicker() {
     setDesktopFsRemotePicker({
       selectPaths: options =>
         new Promise(resolve => {
-          const defaultPath = expandTilde(clean(options?.defaultPath || defaultRootPath()))
+          const defaultPath = clean(options?.defaultPath || defaultRootPath())
           setCurrentPath(defaultPath)
           setNewFolderName(null)
           setNewFolderError(null)
@@ -162,7 +137,7 @@ export function RemoteFolderPicker() {
   }, [pending])
 
   const crumbs = useMemo(() => {
-    const expandedPath = expandTilde(currentPath)
+    const expandedPath = currentPath === '~' ? '/' : currentPath
     const parts = clean(expandedPath).split('/').filter(Boolean)
     const out = [{ label: '/', path: '/' }]
     let acc = ''
@@ -182,7 +157,7 @@ export function RemoteFolderPicker() {
 
   const navigate = (path: string) => {
     cancelNewFolder()
-    setCurrentPath(expandTilde(path))
+    setCurrentPath(path)
   }
 
   const close = (paths: string[] = []) => {
@@ -210,7 +185,7 @@ export function RemoteFolderPicker() {
     setNewFolderError(null)
 
     try {
-      const created = await createRemoteDir(expandTilde(clean(childPath(currentPath, name))))
+      const created = await createRemoteDir(clean(childPath(currentPath, name)))
       navigate(clean(created))
     } catch (err) {
       setNewFolderError(r.remotePickerCreateFolderFailed(err instanceof Error ? err.message : String(err)))
