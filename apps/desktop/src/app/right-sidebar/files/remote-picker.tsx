@@ -5,6 +5,22 @@ function defaultRootPath(): string {
   return '~'
 }
 
+interface HomePath {
+  path: string
+}
+
+async function fetchHomePath(): Promise<string | null> {
+  try {
+    const basePath = (window as Window & BrowserHostGlobals).__HERMES_BASE_PATH__
+    const res = await fetch(`${basePath}/api/chat/workspaces`)
+    if (res.ok) {
+      const data = await res.json()
+      return data.home || null
+    }
+  } catch {}
+  return null
+}
+
 import { useEffect, useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -59,14 +75,18 @@ export function RemoteFolderPicker() {
   const { t } = useI18n()
   const r = t.rightSidebar
   const [pending, setPending] = useState<PendingSelection | null>(null)
-  const [currentPath, setCurrentPath] = useState(() => expandTilde('/'))
+  const [currentPath, setCurrentPath] = useState('/')
   const [entries, setEntries] = useState<Array<{ name: string; path: string }>>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   // null = not naming a new folder; a string is the name being typed.
   const [newFolderName, setNewFolderName] = useState<string | null>(null)
   const [newFolderError, setNewFolderError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [homePath, setHomePath] = useState<string | null>(null)
+
+  useEffect(() => {
+    fetchHomePath().then(setHomePath)
+  }, [])
 
   useEffect(() => {
     setDesktopFsRemotePicker({
@@ -85,8 +105,8 @@ export function RemoteFolderPicker() {
 
   useEffect(() => {
     // Ensure currentPath is expanded on mount (handles cases where defaultPath arrives as ~)
-    setCurrentPath(prev => expandTilde(prev))
-  }, [])
+    setCurrentPath(prev => prev === '~' ? homePath || prev : prev)
+  }, [homePath])
 
   useEffect(() => {
     if (!pending) {
@@ -137,9 +157,15 @@ export function RemoteFolderPicker() {
   }, [pending])
 
   const crumbs = useMemo(() => {
-    const expandedPath = currentPath === '~' ? '/' : currentPath
-    const parts = clean(expandedPath).split('/').filter(Boolean)
-    const out = [{ label: '/', path: '/' }]
+    let expandedPath = currentPath
+    // If we know the home path and current path starts with it, replace with ~
+    if (homePath && expandedPath.startsWith(homePath)) {
+      expandedPath = '~' + expandedPath.slice(homePath.length)
+    }
+    // If path is exactly ~, show it as home
+    const displayPath = expandedPath === '~' ? '~' : expandedPath
+    const parts = clean(displayPath).split('/').filter(Boolean)
+    const out = [{ label: displayPath === '~' ? '~' : '/', path: '/' }]
     let acc = ''
 
     for (const part of parts) {
@@ -148,7 +174,7 @@ export function RemoteFolderPicker() {
     }
 
     return out
-  }, [currentPath])
+  }, [currentPath, homePath])
 
   const cancelNewFolder = () => {
     setNewFolderName(null)
