@@ -1,3 +1,26 @@
+function defaultRootPath(): string {
+  // Use "~" which the server expands to the actual home directory.
+  // This works across all platforms (Termux, Linux, macOS, Windows) because
+  // the server expands "~" via Path.expanduser().
+  return '~'
+}
+
+interface HomePath {
+  path: string
+}
+
+async function fetchHomePath(): Promise<string | null> {
+  try {
+    const basePath = (window as Window & BrowserHostGlobals).__HERMES_BASE_PATH__
+    const res = await fetch(`${basePath}/api/chat/workspaces`)
+    if (res.ok) {
+      const data = await res.json()
+      return data.home || null
+    }
+  } catch {}
+  return null
+}
+
 import { useEffect, useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -12,7 +35,7 @@ import { isSubmitEnter } from '@/lib/ime'
 import { cn } from '@/lib/utils'
 
 function clean(path: string) {
-  return path.replace(/\/+$/, '') || '/'
+  return path.replace(/\\/+$/, '') || '/'
 }
 
 function parentDir(path: string) {
@@ -33,7 +56,7 @@ function pathName(path: string) {
 
 // One path segment only: the new folder goes directly under the current one.
 function validFolderName(name: string) {
-  return Boolean(name) && name !== '.' && name !== '..' && !/[/\\]/.test(name)
+  return Boolean(name) && name !== '.' && name !== '..' && !/[/\\\\]/.test(name)
 }
 
 function childPath(parent: string, name: string) {
@@ -59,13 +82,17 @@ export function RemoteFolderPicker() {
   // null = not naming a new folder; a string is the name being typed.
   const [newFolderName, setNewFolderName] = useState<string | null>(null)
   const [newFolderError, setNewFolderError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [homePath, setHomePath] = useState<string | null>(null)
+
+  useEffect(() => {
+    fetchHomePath().then(setHomePath)
+  }, [])
 
   useEffect(() => {
     setDesktopFsRemotePicker({
       selectPaths: options =>
         new Promise(resolve => {
-          const defaultPath = clean(options?.defaultPath || '/')
+          const defaultPath = clean(options?.defaultPath || defaultRootPath())
           setCurrentPath(defaultPath)
           setNewFolderName(null)
           setNewFolderError(null)
@@ -77,6 +104,11 @@ export function RemoteFolderPicker() {
   }, [r.remotePickerTitle])
 
   useEffect(() => {
+    // Ensure currentPath is expanded on mount (handles cases where defaultPath arrives as ~)
+    setCurrentPath(prev => prev === '~' ? homePath || prev : prev)
+  }, [homePath])
+
+  useEffect(() => {
     if (!pending) {
       return
     }
@@ -85,7 +117,10 @@ export function RemoteFolderPicker() {
     setLoading(true)
     setError(null)
 
-    void readDesktopDir(currentPath)
+    // Use pending.defaultPath directly (set synchronously in callback)
+    // instead of currentPath which may be stale due to async state updates
+    const pathToRead = pending.defaultPath
+    void readDesktopDir(pathToRead)
       .then(result => {
         if (!active) {
           return
@@ -94,18 +129,20 @@ export function RemoteFolderPicker() {
         if (result.error) {
           setError(result.error)
           setEntries([])
-
+          setCurrentPath(pathToRead) // sync currentPath for UI
           return
         }
 
         setEntries(
           result.entries.filter(entry => entry.isDirectory).map(entry => ({ name: entry.name, path: entry.path }))
         )
+        setCurrentPath(pathToRead)
       })
       .catch(err => {
         if (active) {
           setError(err instanceof Error ? err.message : String(err))
           setEntries([])
+          setCurrentPath(pathToRead)
         }
       })
       .finally(() => {
@@ -117,11 +154,18 @@ export function RemoteFolderPicker() {
     return () => {
       active = false
     }
-  }, [currentPath, pending])
+  }, [pending])
 
   const crumbs = useMemo(() => {
-    const parts = clean(currentPath).split('/').filter(Boolean)
-    const out = [{ label: '/', path: '/' }]
+    let expandedPath = currentPath
+    // If we know the home path and current path starts with it, replace with ~
+    if (homePath && expandedPath.startsWith(homePath)) {
+      expandedPath = '~' + expandedPath.slice(homePath.length)
+    }
+    // If path is exactly ~, show it as home
+    const displayPath = expandedPath === '~' ? '~' : expandedPath
+    const parts = clean(displayPath).split('/').filter(Boolean)
+    const out = [{ label: displayPath === '~' ? '~' : '/', path: '/' }]
     let acc = ''
 
     for (const part of parts) {
@@ -130,7 +174,7 @@ export function RemoteFolderPicker() {
     }
 
     return out
-  }, [currentPath])
+  }, [currentPath, homePath])
 
   const cancelNewFolder = () => {
     setNewFolderName(null)
@@ -167,7 +211,7 @@ export function RemoteFolderPicker() {
     setNewFolderError(null)
 
     try {
-      const created = await createRemoteDir(childPath(currentPath, name))
+      const created = await createRemoteDir(clean(childPath(currentPath, name)))
       navigate(clean(created))
     } catch (err) {
       setNewFolderError(r.remotePickerCreateFolderFailed(err instanceof Error ? err.message : String(err)))
@@ -194,7 +238,7 @@ export function RemoteFolderPicker() {
           <DialogDescription className="mt-1 text-xs">{r.remotePickerDescription}</DialogDescription>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-col">
           <div className="shrink-0 flex flex-wrap items-center gap-1 border-b border-border/50 px-3 py-2 text-xs text-muted-foreground">
             {crumbs.map((crumb, index) => (
               <button
@@ -211,62 +255,80 @@ export function RemoteFolderPicker() {
             ))}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            <FolderRow disabled={currentPath === '/'} name=".." onClick={() => navigate(parentDir(currentPath))} />
-            {newFolderName !== null && (
-              <div className="px-2 py-1">
-                <div className="flex items-center gap-2">
-                  <Codicon className="text-(--ui-text-secondary)" name="new-folder" size="0.875rem" />
-                  <Input
-                    aria-invalid={Boolean(newFolderError)}
-                    aria-label={r.remotePickerFolderName}
-                    autoFocus
-                    disabled={creating}
-                    onChange={event => {
-                      setNewFolderName(event.target.value)
-                      setNewFolderError(null)
-                    }}
-                    onKeyDown={event => {
-                      if (isSubmitEnter(event)) {
-                        event.preventDefault()
-                        void createFolder()
-                      }
-                    }}
-                    placeholder={r.remotePickerFolderName}
-                    size="sm"
-                    value={newFolderName}
-                  />
-                  <Button
-                    aria-label={r.remotePickerCreateFolder}
-                    disabled={creating}
-                    onClick={() => void createFolder()}
-                    size="icon-xs"
-                    variant="ghost"
-                  >
-                    <Codicon name={creating ? 'loading' : 'check'} size="0.875rem" spinning={creating} />
-                  </Button>
-                </div>
-                {newFolderError && (
-                  <div className="mt-1 pl-6">
-                    <FieldHint error>{newFolderError}</FieldHint>
+          <div className="min-h-0 flex-1 flex-col">
+            <div className="shrink-0 flex flex-wrap items-center gap-1 border-b border-border/50 px-3 py-2 text-xs text-muted-foreground">
+              {crumbs.map((crumb, index) => (
+                <button
+                  className={cn(
+                    'rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground',
+                    index === crumbs.length - 1 && 'text-foreground'
+                  )}
+                  key={crumb.path}
+                  onClick={() => navigate(crumb.path)}
+                  type="button"
+                >
+                  {crumb.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              <FolderRow disabled={currentPath === '/'} name=".." onClick={() => navigate(parentDir(currentPath))} />
+              {newFolderName !== null && (
+                <div className="px-2 py-1">
+                  <div className="flex items-center gap-2">
+                    <Codicon className="text-(--ui-text-secondary)" name="new-folder" size="0.875rem" />
+                    <Input
+                      aria-invalid={Boolean(newFolderError)}
+                      aria-label={r.remotePickerFolderName}
+                      autoFocus
+                      disabled={creating}
+                      onChange={event => {
+                        setNewFolderName(event.target.value)
+                        setNewFolderError(null)
+                      }}
+                      onKeyDown={event => {
+                        if (isSubmitEnter(event)) {
+                          event.preventDefault()
+                          void createFolder()
+                        }
+                      }}
+                      placeholder={r.remotePickerFolderName}
+                      size="sm"
+                      value={newFolderName}
+                    />
+                    <Button
+                      aria-label={r.remotePickerCreateFolder}
+                      disabled={creating}
+                      onClick={() => void createFolder()}
+                      size="icon-xs"
+                      variant="ghost"
+                    >
+                      <Codicon name={creating ? 'loading' : 'check'} size="0.875rem" spinning={creating} />
+                    </Button>
                   </div>
-                )}
-              </div>
-            )}
-            {loading ? (
-              <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
-                <Codicon name="loading" size="0.8rem" spinning />
-                {r.loadingFiles}
-              </div>
-            ) : error ? (
-              <div className="px-2 py-3 text-xs text-destructive">{r.unreadableBody(error)}</div>
-            ) : entries.length === 0 ? (
-              <div className="px-2 py-3 text-xs text-muted-foreground">{r.emptyBody}</div>
-            ) : (
-              entries.map(entry => (
-                <FolderRow key={entry.path} name={pathName(entry.path)} onClick={() => navigate(entry.path)} />
-              ))
-            )}
+                  {newFolderError && (
+                    <div className="mt-1 pl-6">
+                      <FieldHint error>{newFolderError}</FieldHint>
+                    </div>
+                  )}
+                </div>
+              )}
+              {loading ? (
+                <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
+                  <Codicon name="loading" size="0.8rem" spinning />
+                  {r.loadingFiles}
+                </div>
+              ) : error ? (
+                <div className="px-2 py-3 text-xs text-destructive">{r.unreadableBody(error)}</div>
+              ) : entries.length === 0 ? (
+                <div className="px-2 py-3 text-xs text-muted-foreground">{r.emptyBody}</div>
+              ) : (
+                entries.map(entry => (
+                  <FolderRow key={entry.path} name={pathName(entry.path)} onClick={() => navigate(entry.path)} />
+                ))
+              )}
+            </div>
           </div>
         </div>
 

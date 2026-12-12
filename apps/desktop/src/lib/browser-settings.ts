@@ -1,3 +1,8 @@
+function _isTermux(): boolean {
+  const ua = navigator.userAgent
+  return /Android|Termux/.test(ua)
+}
+
 import { LOCAL_CONNECTION_ID, normalizeBasePath } from '@hermes/shared'
 
 import { type BrowserHostGlobals, browserLaunchProfileOrDefault } from './platform'
@@ -114,7 +119,7 @@ export function createBrowserSettings({
 
   return {
     getDefaultProjectDir: async () => ({
-      defaultLabel: 'Server workspace',
+      defaultLabel: _isTermux() ? 'Home directory (~)' : 'Server workspace',
       dir: readKey(key())?.trim() || null,
       resolvedCwd: ''
     }),

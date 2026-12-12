@@ -12,6 +12,17 @@ from tui_gateway import git_probe
 
 from .method_ctx import bind_module
 
+def _is_termux() -> bool:
+    """Detect Termux/Android environment."""
+    import os
+    prefix = str(os.environ.get("PREFIX", ""))
+    return bool(
+        os.environ.get("TERMUX_VERSION")
+        or "com.termux/files/usr" in prefix
+        or prefix.startswith("/data/data/com.termux/")
+    )
+
+
 
 def _normalize_completion_path(path_part: str) -> str:
     expanded = os.path.expanduser(path_part)
@@ -68,6 +79,10 @@ def _completion_cwd(params: dict | None = None) -> str:
     # "inside the workspace", so attachments were never staged into the mounted dir (#103147).
     if _is_container_path(raw) and _bound_terminal_backend(profile_home) != "local":
         return raw
+    # On Termux/Android, os.getcwd() may be "/" (launched from root) which is not
+    # accessible. Fall back to the user's home directory instead.
+    if _is_termux():
+        return os.path.expanduser("~")
     return os.getcwd()
 
 
