@@ -4,8 +4,8 @@ function isTermux(): boolean {
 }
 
 function defaultRootPath(): string {
-  // On Termux/Android, root "/" is not accessible. Use the known home directory.
-  return isTermux() ? '/data/data/com.termux/files/home' : '/'
+  // On Termux/Android, root "/" is not accessible. Use the known home directory. On all other platforms, use "~" which the server expands to the actual home directory.
+  return isTermux() ? '/data/data/com.termux/files/home' : '~'
 }
 
 import { useEffect, useMemo, useState } from 'react'
@@ -95,7 +95,10 @@ export function RemoteFolderPicker() {
     setLoading(true)
     setError(null)
 
-    void readDesktopDir(currentPath)
+    // Use pending.defaultPath directly (set synchronously in callback)
+    // instead of currentPath which may be stale due to async state updates
+    const pathToRead = pending.defaultPath
+    void readDesktopDir(pathToRead)
       .then(result => {
         if (!active) {
           return
@@ -104,18 +107,20 @@ export function RemoteFolderPicker() {
         if (result.error) {
           setError(result.error)
           setEntries([])
-
+          setCurrentPath(pathToRead) // sync currentPath for UI
           return
         }
 
         setEntries(
           result.entries.filter(entry => entry.isDirectory).map(entry => ({ name: entry.name, path: entry.path }))
         )
+        setCurrentPath(pathToRead)
       })
       .catch(err => {
         if (active) {
           setError(err instanceof Error ? err.message : String(err))
           setEntries([])
+          setCurrentPath(pathToRead)
         }
       })
       .finally(() => {
@@ -127,7 +132,7 @@ export function RemoteFolderPicker() {
     return () => {
       active = false
     }
-  }, [currentPath, pending])
+  }, [pending])
 
   const crumbs = useMemo(() => {
     const parts = clean(currentPath).split('/').filter(Boolean)
