@@ -1,3 +1,13 @@
+function isTermux(): boolean {
+  const ua = navigator.userAgent
+  return /Android|Termux/.test(ua)
+}
+
+function defaultRootPath(): string {
+  // On Termux/Android, root "/" is not accessible. Use the known home directory.
+  return isTermux() ? '/data/data/com.termux/files/home' : '/'
+}
+
 import { useEffect, useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -65,7 +75,7 @@ export function RemoteFolderPicker() {
     setDesktopFsRemotePicker({
       selectPaths: options =>
         new Promise(resolve => {
-          const defaultPath = clean(options?.defaultPath || '/')
+          const defaultPath = clean(options?.defaultPath || defaultRootPath())
           setCurrentPath(defaultPath)
           setNewFolderName(null)
           setNewFolderError(null)
