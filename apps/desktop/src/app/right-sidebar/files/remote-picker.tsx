@@ -84,7 +84,7 @@ export function RemoteFolderPicker() {
   const { t } = useI18n()
   const r = t.rightSidebar
   const [pending, setPending] = useState<PendingSelection | null>(null)
-  const [currentPath, setCurrentPath] = useState('/')
+  const [currentPath, setCurrentPath] = useState(() => expandTilde('/'))
   const [entries, setEntries] = useState<Array<{ name: string; path: string }>>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -107,6 +107,11 @@ export function RemoteFolderPicker() {
 
     return () => setDesktopFsRemotePicker(null)
   }, [r.remotePickerTitle])
+
+  useEffect(() => {
+    // Ensure currentPath is expanded on mount (handles cases where defaultPath arrives as ~)
+    setCurrentPath(prev => expandTilde(prev))
+  }, [])
 
   useEffect(() => {
     if (!pending) {
@@ -157,7 +162,8 @@ export function RemoteFolderPicker() {
   }, [pending])
 
   const crumbs = useMemo(() => {
-    const parts = clean(currentPath).split('/').filter(Boolean)
+    const expandedPath = expandTilde(currentPath)
+    const parts = clean(expandedPath).split('/').filter(Boolean)
     const out = [{ label: '/', path: '/' }]
     let acc = ''
 
